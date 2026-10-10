@@ -1,0 +1,8 @@
+﻿{
+  "imports": {
+    "std/": "https://deno.land/std@0.224.0/",
+    "supabase-js": "https://esm.sh/@supabase/supabase-js@2",
+    "viem": "https://esm.sh/viem@2",
+    "zod": "https://esm.sh/zod@3"
+  }
+}
