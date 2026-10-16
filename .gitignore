@@ -13,3 +13,5 @@ supabase/.branches/
 .vercel
 venv/
 __pycache__/
+peremennie.txt
+reports/

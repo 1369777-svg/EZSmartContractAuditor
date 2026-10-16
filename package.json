@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "ez-smart-contract-auditor",
   "version": "0.1.0",
   "private": true,
@@ -9,5 +9,9 @@
     "db:reset": "supabase db reset",
     "fn:serve": "supabase functions serve --env-file .env.local",
     "fn:deploy": "supabase functions deploy analyze-contract"
+  },
+  "devDependencies": {
+    "dotenv": "^18.0.7",
+    "viem": "^2.57.4"
   }
 }
