@@ -30,7 +30,7 @@ bot.command("balance", async (ctx) => {
 const port = process.env.PORT || 10000;
 
 // webhookCallback создает middleware для обработки POST-запросов от Telegram
-const handleUpdate = webhookCallback(bot, "http");
+const handleUpdate = webhookCallback(bot, "std/http");
 
 const server = http.createServer(async (req, res) => {
   // Telegram отправляет POST на секретный путь (токен бота)
