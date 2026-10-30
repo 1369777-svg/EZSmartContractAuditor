@@ -5,7 +5,6 @@ import { getOrCreateUser } from "./db.js";
 
 const bot = new Bot(CONFIG.TELEGRAM_BOT_TOKEN);
 
-// Глобальный перехватчик ошибок, чтобы бот не падал
 bot.catch((err) => {
   const ctx = err.ctx;
   console.error(`Error while handling update ${ctx.update.update_id}:`);
@@ -32,7 +31,15 @@ bot.command("start", async (ctx) => {
         `/buy — купить кредиты`,
     );
   } catch (err) {
-    console.error("DB error in /start:", err);
+    // УЛУЧШЕННОЕ ЛОГИРОВАНИЕ:
+    console.error("=== DB ERROR IN /start ===");
+    console.error("Full error object:", JSON.stringify(err, Object.getOwnPropertyNames(err), 2));
+    if (err instanceof Error) {
+      console.error("Message:", err.message);
+      console.error("Stack:", err.stack);
+      // Если ошибка fetch, смотрим cause
+      if (err.cause) console.error("Cause:", err.cause);
+    }
     await ctx.reply("⚠️ Ошибка подключения к базе данных. Попробуйте позже.");
   }
 });
@@ -43,7 +50,8 @@ bot.command("balance", async (ctx) => {
     const user = await getOrCreateUser(ctx.from.id, ctx.from.username ?? null);
     await ctx.reply(`💳 Баланс: ${user.credits} кредит(ов)`);
   } catch (err) {
-    console.error("DB error in /balance:", err);
+    console.error("=== DB ERROR IN /balance ===");
+    console.error(err);
     await ctx.reply("⚠️ Ошибка подключения к базе данных.");
   }
 });
