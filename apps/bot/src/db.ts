@@ -1,11 +1,10 @@
-﻿// apps/bot/src/db.ts
-import { createClient } from "@supabase/supabase-js";
-import { CONFIG } from "./config.js";
+﻿import postgres from "postgres";
 
-export const sb = createClient(
-  CONFIG.SUPABASE_URL,
-  CONFIG.SUPABASE_SERVICE_ROLE_KEY,
-);
+const DATABASE_URL = "ostgresql://postgres.egescqgpikcwtdlfkhxo:[YOUR-PASSWORD]@aws-0-eu-west-1.pooler.supabase.com:5432/postgres
+
+";
+
+const sql = postgres(DATABASE_URL, { ssl: "require", max: 5 });
 
 export type User = {
   id: string;
@@ -17,70 +16,21 @@ export type User = {
   daily_reset_at: string;
 };
 
-export async function getOrCreateUser(
-  telegramId: number,
-  username: string | null,
-): Promise<User> {
-  const { data: existing } = await sb
-    .from("users")
-    .select("*")
-    .eq("telegram_id", telegramId)
-    .single();
-
-  if (existing) return existing as User;
-
-  const { data: created, error } = await sb
-    .from("users")
-    .insert({ telegram_id: telegramId, username, credits: 1 })
-    .select()
-    .single();
-
-  if (error) throw new Error(`db_create_user: ${error.message}`);
-  return created as User;
+export async function getOrCreateUser(telegramId: number, username: string | null): Promise<User> {
+  const existing = await sql<User[]>`SELECT * FROM users WHERE telegram_id = ${telegramId} LIMIT 1`;
+  if (existing.length > 0) return existing[0];
+  const created = await sql<User[]>`INSERT INTO users (telegram_id, username, credits) VALUES (${telegramId}, ${username}, 1) RETURNING *`;
+  return created[0];
 }
 
 export async function consumeCredit(userId: string): Promise<void> {
-  const { error } = await sb.rpc("consume_credit", { p_user_id: userId });
-  if (error) throw new Error(`consume_credit: ${error.message}`);
+  await sql`SELECT consume_credit(${userId}::uuid)`;
 }
 
 export async function refundCredit(userId: string, amount: number): Promise<void> {
-  const { error } = await sb.rpc("refund_credit", {
-    p_user_id: userId,
-    p_amount: amount,
-  });
-  if (error) throw new Error(`refund_credit: ${error.message}`);
+  await sql`SELECT refund_credit(${userId}::uuid, ${amount}::int)`;
 }
 
-export async function addCredits(
-  userId: string,
-  amount: number,
-  plan?: "starter" | "pro",
-): Promise<void> {
-  const { error } = await sb.rpc("add_credits", {
-    p_user_id: userId,
-    p_amount: amount,
-    p_plan: plan ?? null,
-  });
-  if (error) throw new Error(`add_credits: ${error.message}`);
-}
-
-export async function recordPayment(params: {
-  userId: string;
-  provider: "stars" | "cryptobot" | "usdc_base";
-  externalId: string;
-  amount: number;
-  currency: string;
-  creditsAdded: number;
-}): Promise<void> {
-  const { error } = await sb.from("payments").insert({
-    user_id: params.userId,
-    provider: params.provider,
-    external_id: params.externalId,
-    amount: params.amount,
-    currency: params.currency,
-    credits_added: params.creditsAdded,
-    status: "paid",
-  });
-  if (error) throw new Error(`record_payment: ${error.message}`);
+export async function addCredits(userId: string, amount: number, plan?: "starter" | "pro"): Promise<void> {
+  await sql`SELECT add_credits(${userId}::uuid, ${amount}::int, ${plan ?? null}::text)`;
 }
