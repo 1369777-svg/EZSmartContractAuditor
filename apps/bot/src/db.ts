@@ -1,8 +1,6 @@
 ﻿import postgres from "postgres";
 
-const DATABASE_URL = "ostgresql://postgres.egescqgpikcwtdlfkhxo:[YOUR-PASSWORD]@aws-0-eu-west-1.pooler.supabase.com:5432/postgres
-
-";
+const DATABASE_URL = "ostgresql://postgres.egescqgpikcwtdlfkhxo:[YOUR-PASSWORD]@aws-0-eu-west-1.pooler.supabase.com:5432/postgres";
 
 const sql = postgres(DATABASE_URL, { ssl: "require", max: 5 });
 
