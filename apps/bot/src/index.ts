@@ -1,77 +1,51 @@
-﻿import express from "express";
+﻿import "dotenv/config";
+import express from "express";
 import { Bot, webhookCallback } from "grammy";
-import { CONFIG } from "./config.js";
-import { getOrCreateUser } from "./db.js";
 
-const bot = new Bot(CONFIG.TELEGRAM_BOT_TOKEN);
+const BOT_TOKEN = process.env.BOT_TOKEN;
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+const PORT = Number(process.env.PORT ?? 10000);
+const BASE_URL = process.env.RENDER_EXTERNAL_URL ?? "https://ez-audit-bot.onrender.com";
+const WEBHOOK_PATH = "/webhook";
 
-bot.catch((err) => {
-  const ctx = err.ctx;
-  console.error(`Error while handling update ${ctx.update.update_id}:`);
-  const e = err.error;
-  if (e instanceof Error) {
-    console.error(e.message);
-    console.error(e.stack);
-  } else {
-    console.error(e);
-  }
-});
+if (!BOT_TOKEN) throw new Error("BOT_TOKEN is not set");
+if (!WEBHOOK_SECRET) throw new Error("WEBHOOK_SECRET is not set");
+
+const bot = new Bot(BOT_TOKEN);
 
 bot.command("start", async (ctx) => {
-  if (!ctx.from) return;
-  try {
-    const user = await getOrCreateUser(ctx.from.id, ctx.from.username ?? null);
-    await ctx.reply(
-      `👋 Привет, ${ctx.from.first_name}!\n\n` +
-        `Я AI-аудитор смарт-контрактов.\n` +
-        `Твой баланс: ${user.credits} кредит(ов)\n\n` +
-        `Команды:\n` +
-        `/audit — проверить контракт\n` +
-        `/balance — баланс кредитов\n` +
-        `/buy — купить кредиты`,
-    );
-  } catch (err) {
-    // УЛУЧШЕННОЕ ЛОГИРОВАНИЕ:
-    console.error("=== DB ERROR IN /start ===");
-    console.error("Full error object:", JSON.stringify(err, Object.getOwnPropertyNames(err), 2));
-    if (err instanceof Error) {
-      console.error("Message:", err.message);
-      console.error("Stack:", err.stack);
-      // Если ошибка fetch, смотрим cause
-      if (err.cause) console.error("Cause:", err.cause);
-    }
-    await ctx.reply("⚠️ Ошибка подключения к базе данных. Попробуйте позже.");
-  }
+  await ctx.reply(
+    "Привет! Я EZ Smart Contract Auditor.\n\n" +
+      "Отправь /audit чтобы проверить контракт, /balance чтобы посмотреть баланс."
+  );
 });
 
 bot.command("balance", async (ctx) => {
-  if (!ctx.from) return;
-  try {
-    const user = await getOrCreateUser(ctx.from.id, ctx.from.username ?? null);
-    await ctx.reply(`💳 Баланс: ${user.credits} кредит(ов)`);
-  } catch (err) {
-    console.error("=== DB ERROR IN /balance ===");
-    console.error(err);
-    await ctx.reply("⚠️ Ошибка подключения к базе данных.");
-  }
+  await ctx.reply("Баланс: 0 кредитов (биллинг в разработке).");
+});
+
+bot.catch((err) => {
+  console.error("Bot error:", err.error);
 });
 
 const app = express();
 app.use(express.json());
-app.use(`/${bot.token}`, webhookCallback(bot, "express"));
+app.use(WEBHOOK_PATH, webhookCallback(bot, "express"));
 
 app.get("/", (_req, res) => {
-  res.status(200).send("Bot is running (webhook mode)");
+  res.send("EZ Auditor bot is running");
 });
 
-const port = process.env.PORT || 10000;
-app.listen(port, async () => {
-  console.log(`Server listening on port ${port}`);
-  const webhookUrl = `https://ez-audit-bot.onrender.com/${bot.token}`;
+app.listen(PORT, async () => {
+  console.log(`Server listening on port ${PORT}`);
+  const webhookUrl = `${BASE_URL}${WEBHOOK_PATH}`;
   try {
-    await bot.api.setWebhook(webhookUrl);
+    await bot.api.setWebhook(webhookUrl, {
+      secret_token: WEBHOOK_SECRET,
+      drop_pending_updates: true,
+    });
     console.log(`Webhook set to: ${webhookUrl}`);
-  } catch (err) {
-    console.error("Failed to set webhook:", err);
+  } catch (e) {
+    console.error("Failed to set webhook:", e);
   }
 });
