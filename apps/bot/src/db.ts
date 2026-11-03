@@ -1,48 +1,79 @@
-﻿import postgres from "postgres";
+﻿import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { config } from "./config.js";
 
-const DATABASE_URL = process.env.DATABASE_URL || "postgresql://postgres:postgres@localhost:5432/postgres";
+export const supabase: SupabaseClient = createClient(
+  config.SUPABASE_URL,
+  config.SUPABASE_SERVICE_ROLE_KEY,
+  {
+    auth: { persistSession: false, autoRefreshToken: false },
+  }
+);
 
-const sql = postgres(DATABASE_URL, { ssl: "require", max: 5 });
-
-export type User = {
-  id: string;
+export interface UserRow {
   telegram_id: number;
-  username: string | null;
+  username?: string | null;
   credits: number;
-  plan: "free" | "starter" | "pro";
-  daily_count: number;
-  daily_reset_at: string;
-};
+  created_at?: string;
+}
 
 export async function getOrCreateUser(
   telegramId: number,
-  username: string | null,
-): Promise<User> {
-  const existing = await sql<User[]>`
-    SELECT * FROM users WHERE telegram_id = ${telegramId} LIMIT 1
-  `;
-  if (existing.length > 0) return existing[0];
+  username?: string
+): Promise<UserRow> {
+  const { data: existing, error: selectErr } = await supabase
+    .from("users")
+    .select("*")
+    .eq("telegram_id", telegramId)
+    .maybeSingle();
 
-  const created = await sql<User[]>`
-    INSERT INTO users (telegram_id, username, credits)
-    VALUES (${telegramId}, ${username}, 1)
-    RETURNING *
-  `;
-  return created[0];
+  if (selectErr) throw selectErr;
+  if (existing) return existing as UserRow;
+
+  const { data: created, error: insertErr } = await supabase
+    .from("users")
+    .insert({ telegram_id: telegramId, username: username ?? null, credits: 0 })
+    .select("*")
+    .single();
+
+  if (insertErr) throw insertErr;
+  return created as UserRow;
 }
 
-export async function consumeCredit(userId: string): Promise<void> {
-  await sql`SELECT consume_credit(${userId}::uuid)`;
-}
-
-export async function refundCredit(userId: string, amount: number): Promise<void> {
-  await sql`SELECT refund_credit(${userId}::uuid, ${amount}::int)`;
+export async function getCredits(telegramId: number): Promise<number> {
+  const { data, error } = await supabase
+    .from("users")
+    .select("credits")
+    .eq("telegram_id", telegramId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.credits ?? 0;
 }
 
 export async function addCredits(
-  userId: string,
-  amount: number,
-  plan?: "starter" | "pro",
-): Promise<void> {
-  await sql`SELECT add_credits(${userId}::uuid, ${amount}::int, ${plan ?? null}::text)`;
+  telegramId: number,
+  amount: number
+): Promise<number> {
+  const current = await getCredits(telegramId);
+  const next = current + amount;
+  const { error } = await supabase
+    .from("users")
+    .update({ credits: next })
+    .eq("telegram_id", telegramId);
+  if (error) throw error;
+  return next;
+}
+
+export async function decrementCredits(
+  telegramId: number,
+  amount = 1
+): Promise<number> {
+  const current = await getCredits(telegramId);
+  if (current < amount) throw new Error("NOT_ENOUGH_CREDITS");
+  const next = current - amount;
+  const { error } = await supabase
+    .from("users")
+    .update({ credits: next })
+    .eq("telegram_id", telegramId);
+  if (error) throw error;
+  return next;
 }

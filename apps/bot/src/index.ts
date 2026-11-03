@@ -1,27 +1,43 @@
 ﻿import "dotenv/config";
 import express from "express";
 import { Bot, webhookCallback } from "grammy";
+import { config } from "./config.js";
+import { getOrCreateUser, getCredits, supabase } from "./db.js";
 
-const BOT_TOKEN = process.env.BOT_TOKEN;
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
-const PORT = Number(process.env.PORT ?? 10000);
-const BASE_URL = process.env.RENDER_EXTERNAL_URL ?? "https://ez-audit-bot.onrender.com";
-const WEBHOOK_PATH = "/webhook";
-
-if (!BOT_TOKEN) throw new Error("BOT_TOKEN is not set");
-if (!WEBHOOK_SECRET) throw new Error("WEBHOOK_SECRET is not set");
-
-const bot = new Bot(BOT_TOKEN);
+const bot = new Bot(config.BOT_TOKEN);
 
 bot.command("start", async (ctx) => {
+  const from = ctx.from;
+  if (!from) return;
+  try {
+    await getOrCreateUser(from.id, from.username);
+  } catch (e) {
+    console.error("DB error on /start:", e);
+  }
   await ctx.reply(
     "Привет! Я EZ Smart Contract Auditor.\n\n" +
-      "Отправь /audit чтобы проверить контракт, /balance чтобы посмотреть баланс."
+      "Команды:\n" +
+      "/audit — проверить контракт\n" +
+      "/balance — посмотреть баланс кредитов"
   );
 });
 
 bot.command("balance", async (ctx) => {
-  await ctx.reply("Баланс: 0 кредитов (биллинг в разработке).");
+  const from = ctx.from;
+  if (!from) return;
+  try {
+    const credits = await getCredits(from.id);
+    await ctx.reply(`Баланс: ${credits} кредитов.`);
+  } catch (e) {
+    console.error("DB error on /balance:", e);
+    await ctx.reply("Не удалось получить баланс. Попробуй позже.");
+  }
+});
+
+bot.command("audit", async (ctx) => {
+  await ctx.reply(
+    "Аудит скоро появится. Пока проверь /balance — БД уже подключена."
+  );
 });
 
 bot.catch((err) => {
@@ -30,18 +46,41 @@ bot.catch((err) => {
 
 const app = express();
 app.use(express.json());
-app.use(WEBHOOK_PATH, webhookCallback(bot, "express"));
 
 app.get("/", (_req, res) => {
   res.send("EZ Auditor bot is running");
 });
 
-app.listen(PORT, async () => {
-  console.log(`Server listening on port ${PORT}`);
-  const webhookUrl = `${BASE_URL}${WEBHOOK_PATH}`;
+app.get("/health", async (_req, res) => {
+  try {
+    const { error } = await supabase
+      .from("users")
+      .select("telegram_id", { count: "exact", head: true })
+      .limit(1);
+    if (error) throw error;
+    res.json({ ok: true, db: "up" });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, db: "down", error: e?.message ?? String(e) });
+  }
+});
+
+app.use(
+  `/webhook/${config.BOT_TOKEN}`,
+  webhookCallback(bot, "express", {
+    secretToken: config.WEBHOOK_SECRET || undefined,
+  })
+);
+
+app.listen(config.PORT, async () => {
+  console.log(`Server listening on port ${config.PORT}`);
+  if (!config.RENDER_EXTERNAL_URL) {
+    console.warn("RENDER_EXTERNAL_URL not set — webhook not registered");
+    return;
+  }
+  const webhookUrl = `${config.RENDER_EXTERNAL_URL}/webhook/${config.BOT_TOKEN}`;
   try {
     await bot.api.setWebhook(webhookUrl, {
-      secret_token: WEBHOOK_SECRET,
+      secret_token: config.WEBHOOK_SECRET || undefined,
       drop_pending_updates: true,
     });
     console.log(`Webhook set to: ${webhookUrl}`);
