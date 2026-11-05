@@ -77,3 +77,27 @@ export async function decrementCredits(
   if (error) throw error;
   return next;
 }
+
+export async function createAudit(params: {
+  telegram_id: number;
+  contract_address: string;
+  chain: string;
+  status?: string;
+  report?: any;
+  cost_usd?: number;
+}): Promise<{ id: string }> {
+  const { data, error } = await supabase
+    .from("audits")
+    .insert({
+      telegram_id: params.telegram_id,
+      contract_address: params.contract_address,
+      chain: params.chain,
+      status: params.status ?? "pending",
+      report: params.report ?? null,
+      cost_usd: params.cost_usd ?? 0,
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return data as { id: string };
+}
