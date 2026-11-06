@@ -157,7 +157,7 @@ ${data?.summary ?? "Нет данных"}
 ${data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Рисков не обнаружено."}
     `;
 
-    await ctx.reply(reportText, { parse_mode: "Markdown" });
+    await ctx.reply(reportText);
 
   } catch (e: any) {
     console.error("Audit error:", e);
@@ -202,3 +202,4 @@ app.listen(config.PORT, async () => {
     console.error("Failed to set webhook:", e);
   }
 });
+
