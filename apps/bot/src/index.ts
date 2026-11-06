@@ -18,14 +18,13 @@ async function runAudit(ctx: any, contractAddress: string, chain: string = "ethe
   const etherscanKey = (config.ETHERSCAN_API_KEY || "").trim();
   if (!etherscanKey) throw new Error("ETHERSCAN_API_KEY не задан в Render");
 
-  // 1. Скачиваем код
-  const url = `https://api.etherscan.io/api?module=contract&action=getsourcecode&address=${contractAddress}&apikey=${etherscanKey}`;
+  // 1. Скачиваем код через Etherscan API V2 (добавлен chainid=1 для Ethereum)
+  const url = `https://api.etherscan.io/v2/api?chainid=1&module=contract&action=getsourcecode&address=${contractAddress}&apikey=${etherscanKey}`;
   const scanRes = await fetch(url);
   const scanData = await scanRes.json();
 
-  // ДИАГНОСТИКА: если статус не 1, выводим ответ в Telegram
   if (scanData.status !== "1" && scanData.status !== 1) {
-    throw new Error(`Etherscan вернул ошибку: ${scanData.message} | ${JSON.stringify(scanData.result)}`);
+    throw new Error(`Etherscan V2 ошибка: ${scanData.message} | ${JSON.stringify(scanData.result)}`);
   }
 
   const contractData = scanData.result[0];
