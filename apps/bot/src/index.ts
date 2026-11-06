@@ -13,43 +13,48 @@ import {
 
 const bot = new Bot(config.BOT_TOKEN);
 
-
 // --- ФУНКЦИЯ АУДИТА ---
-async function runAudit(contractAddress: string, chain: string = "ethereum") {
-  // 1. Получаем исходный код через Etherscan API (для Ethereum)
-  // Если контракт в другой сети, логику нужно будет расширить
-  const etherscanKey = config.ETHERSCAN_API_KEY;
-  if (!etherscanKey) throw new Error("ETHERSCAN_API_KEY не задан");
+async function runAudit(ctx: any, contractAddress: string, chain: string = "ethereum") {
+  const etherscanKey = (config.ETHERSCAN_API_KEY || "").trim();
+  if (!etherscanKey) throw new Error("ETHERSCAN_API_KEY не задан в Render");
 
+  // 1. Скачиваем код
   const url = `https://api.etherscan.io/api?module=contract&action=getsourcecode&address=${contractAddress}&apikey=${etherscanKey}`;
   const scanRes = await fetch(url);
   const scanData = await scanRes.json();
 
-  if (scanData.status !== "1" || !scanData.result[0].SourceCode) {
-    throw new Error("Не удалось получить исходный код контракта (возможно, он не верифицирован).");
+  // ДИАГНОСТИКА: если статус не 1, выводим ответ в Telegram
+  if (scanData.status !== "1" && scanData.status !== 1) {
+    throw new Error(`Etherscan вернул ошибку: ${scanData.message} | ${JSON.stringify(scanData.result)}`);
+  }
+
+  const contractData = scanData.result[0];
+  if (!contractData || !contractData.SourceCode || contractData.SourceCode.trim() === "") {
+    throw new Error("Код контракта пуст (возможно, он не верифицирован на Etherscan).");
   }
   
-  const sourceCode = scanData.result[0].SourceCode;
-  const contractName = scanData.result[0].ContractName;
+  const sourceCode = contractData.SourceCode;
+  const contractName = contractData.ContractName || "Unknown";
 
-  // 2. Отправляем код в DeepSeek
-  const deepseekKey = config.DEEPSEEK_API_KEY;
+  await ctx.reply(`✅ Код скачан (${contractName}, ${sourceCode.length} символов). Отправляю в DeepSeek...`);
+
+  // 2. Отправляем в DeepSeek
+  const deepseekKey = (config.DEEPSEEK_API_KEY || "").trim();
   if (!deepseekKey) throw new Error("DEEPSEEK_API_KEY не задан");
 
   const prompt = `
 Ты — профессиональный аудитор смарт-контрактов. Проанализируй следующий код на Solidity.
 Найди уязвимости (Reentrancy, Overflow, Access Control и т.д.). 
-Верни ответ СТРОГО в формате JSON без markdown-оберток, чтобы я мог его распарсить.
+Верни ответ СТРОГО в формате JSON без markdown-оберток.
 Формат JSON:
 {
   "score": <число от 0 до 100, где 100 - абсолютно безопасно>,
   "summary": "<краткое резюме на русском языке, 1-2 предложения>",
   "risks": ["<риск 1>", "<риск 2>"]
 }
-
 Код контракта (${contractName}):
 ${sourceCode.slice(0, 50000)} 
-`; // Ограничиваем до 50k символов, чтобы не превысить лимиты контекста
+`;
 
   const aiRes = await fetch("https://api.deepseek.com/v1/chat/completions", {
     method: "POST",
@@ -66,12 +71,10 @@ ${sourceCode.slice(0, 50000)}
 
   const aiData = await aiRes.json();
   if (!aiData.choices || !aiData.choices[0]) {
-    throw new Error("Ошибка от DeepSeek API: " + JSON.stringify(aiData));
+    throw new Error(`DeepSeek ошибка: ${JSON.stringify(aiData)}`);
   }
 
   const content = aiData.choices[0].message.content;
-  
-  // Очищаем от возможных markdown-оберток (```json ... ```)
   const cleanJson = content.replace(/```json/g, "").replace(/```/g, "").trim();
   
   return JSON.parse(cleanJson);
@@ -114,16 +117,11 @@ bot.command("audit", async (ctx) => {
   );
 });
 
-// --- ОБРАБОТКА АДРЕСА КОНТРАКТА ---
-
 bot.on("message:text", async (ctx) => {
   const text = ctx.message.text.trim();
   const from = ctx.from;
 
-  if (!text.startsWith("0x") || text.length !== 42) {
-    return;
-  }
-
+  if (!text.startsWith("0x") || text.length !== 42) return;
   if (!from) return;
 
   try {
@@ -133,11 +131,10 @@ bot.on("message:text", async (ctx) => {
       return;
     }
 
-    await ctx.reply("⏳ Принял адрес. Скачиваю код и запускаю AI-аудит (займет 20–30 секунд)...");
-
+    await ctx.reply("⏳ Принял адрес. Скачиваю код...");
     await decrementCredits(from.id, 1);
 
-    const data = await runAudit(text, "ethereum");
+    const data = await runAudit(ctx, text, "ethereum");
 
     await createAudit({
       telegram_id: from.id,
@@ -170,25 +167,17 @@ ${data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Риско
   }
 });
 
-bot.catch((err) => {
-  console.error("Bot error:", err.error);
-});
+bot.catch((err) => console.error("Bot error:", err.error));
 
 // --- СЕРВЕР ---
-
 const app = express();
 app.use(express.json());
 
-app.get("/", (_req, res) => {
-  res.send("EZ Auditor bot is running");
-});
+app.get("/", (_req, res) => res.send("EZ Auditor bot is running"));
 
 app.get("/health", async (_req, res) => {
   try {
-    const { error } = await supabase
-      .from("users")
-      .select("telegram_id", { count: "exact", head: true })
-      .limit(1);
+    const { error } = await supabase.from("users").select("telegram_id", { count: "exact", head: true }).limit(1);
     if (error) throw error;
     res.json({ ok: true, db: "up" });
   } catch (e: any) {
@@ -196,19 +185,13 @@ app.get("/health", async (_req, res) => {
   }
 });
 
-app.use(
-  `/webhook/${config.BOT_TOKEN}`,
-  webhookCallback(bot, "express", {
-    secretToken: config.WEBHOOK_SECRET || undefined,
-  })
-);
+app.use(`/webhook/${config.BOT_TOKEN}`, webhookCallback(bot, "express", {
+  secretToken: config.WEBHOOK_SECRET || undefined,
+}));
 
 app.listen(config.PORT, async () => {
   console.log(`Server listening on port ${config.PORT}`);
-  if (!config.RENDER_EXTERNAL_URL) {
-    console.warn("RENDER_EXTERNAL_URL not set — webhook not registered");
-    return;
-  }
+  if (!config.RENDER_EXTERNAL_URL) return;
   const webhookUrl = `${config.RENDER_EXTERNAL_URL}/webhook/${config.BOT_TOKEN}`;
   try {
     await bot.api.setWebhook(webhookUrl, {
