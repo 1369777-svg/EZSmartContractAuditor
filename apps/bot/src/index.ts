@@ -13,6 +13,70 @@ import {
 
 const bot = new Bot(config.BOT_TOKEN);
 
+
+// --- ФУНКЦИЯ АУДИТА ---
+async function runAudit(contractAddress: string, chain: string = "ethereum") {
+  // 1. Получаем исходный код через Etherscan API (для Ethereum)
+  // Если контракт в другой сети, логику нужно будет расширить
+  const etherscanKey = config.ETHERSCAN_API_KEY;
+  if (!etherscanKey) throw new Error("ETHERSCAN_API_KEY не задан");
+
+  const url = `https://api.etherscan.io/api?module=contract&action=getsourcecode&address=${contractAddress}&apikey=${etherscanKey}`;
+  const scanRes = await fetch(url);
+  const scanData = await scanRes.json();
+
+  if (scanData.status !== "1" || !scanData.result[0].SourceCode) {
+    throw new Error("Не удалось получить исходный код контракта (возможно, он не верифицирован).");
+  }
+  
+  const sourceCode = scanData.result[0].SourceCode;
+  const contractName = scanData.result[0].ContractName;
+
+  // 2. Отправляем код в DeepSeek
+  const deepseekKey = config.DEEPSEEK_API_KEY;
+  if (!deepseekKey) throw new Error("DEEPSEEK_API_KEY не задан");
+
+  const prompt = `
+Ты — профессиональный аудитор смарт-контрактов. Проанализируй следующий код на Solidity.
+Найди уязвимости (Reentrancy, Overflow, Access Control и т.д.). 
+Верни ответ СТРОГО в формате JSON без markdown-оберток, чтобы я мог его распарсить.
+Формат JSON:
+{
+  "score": <число от 0 до 100, где 100 - абсолютно безопасно>,
+  "summary": "<краткое резюме на русском языке, 1-2 предложения>",
+  "risks": ["<риск 1>", "<риск 2>"]
+}
+
+Код контракта (${contractName}):
+${sourceCode.slice(0, 50000)} 
+`; // Ограничиваем до 50k символов, чтобы не превысить лимиты контекста
+
+  const aiRes = await fetch("https://api.deepseek.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${deepseekKey}`
+    },
+    body: JSON.stringify({
+      model: "deepseek-chat",
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.2
+    })
+  });
+
+  const aiData = await aiRes.json();
+  if (!aiData.choices || !aiData.choices[0]) {
+    throw new Error("Ошибка от DeepSeek API: " + JSON.stringify(aiData));
+  }
+
+  const content = aiData.choices[0].message.content;
+  
+  // Очищаем от возможных markdown-оберток (```json ... ```)
+  const cleanJson = content.replace(/```json/g, "").replace(/```/g, "").trim();
+  
+  return JSON.parse(cleanJson);
+}
+
 // --- КОМАНДЫ ---
 
 bot.command("start", async (ctx) => {
@@ -56,9 +120,8 @@ bot.on("message:text", async (ctx) => {
   const text = ctx.message.text.trim();
   const from = ctx.from;
 
-  // Проверяем, что это адрес контракта (0x + 40 символов)
   if (!text.startsWith("0x") || text.length !== 42) {
-    return; // Игнорируем обычный текст
+    return;
   }
 
   if (!from) return;
@@ -70,19 +133,12 @@ bot.on("message:text", async (ctx) => {
       return;
     }
 
-    await ctx.reply("⏳ Принял адрес. Запускаю AI-аудит (займет 20–30 секунд)...");
+    await ctx.reply("⏳ Принял адрес. Скачиваю код и запускаю AI-аудит (займет 20–30 секунд)...");
 
-    // Списываем кредит авансом
     await decrementCredits(from.id, 1);
 
-    // Вызываем Edge Function в Supabase
-    const { data, error } = await supabase.functions.invoke("analyze-contract", {
-      body: { contractAddress: text, chain: "ethereum" },
-    });
+    const data = await runAudit(text, "ethereum");
 
-    if (error) throw error;
-
-    // Сохраняем в БД
     await createAudit({
       telegram_id: from.id,
       contract_address: text,
@@ -92,7 +148,6 @@ bot.on("message:text", async (ctx) => {
       cost_usd: 0.005,
     });
 
-    // Формируем ответ (адаптируем под структуру твоего JSON)
     const reportText = `
 ✅ **Аудит завершен!**
 Контракт: \`${text}\`
@@ -110,7 +165,6 @@ ${data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Риско
 
   } catch (e: any) {
     console.error("Audit error:", e);
-    // Возвращаем кредит, если упало
     await addCredits(from.id, 1);
     await ctx.reply(`❌ Ошибка при аудите: ${e.message}. Кредит возвращен.`);
   }
