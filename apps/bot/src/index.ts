@@ -15,6 +15,7 @@ import {
 } from "./db.js";
 import { t, Lang } from "./i18n.js";
 import { runAudit, Chain } from "./audit.js";
+import { userChains } from "./userState.js";
 
 const bot = new Bot(config.BOT_TOKEN);
 
@@ -88,7 +89,7 @@ bot.on("message:text", async (ctx) => {
   
   // Пока хардкод Ethereum, так как нужно запоминать выбор сети (сделаем позже через сессии)
   // Для простоты сейчас будем брать Ethereum, а выбор сети добавим в следующем апдейте.
-  const chain = (await getUserChain(from.id)) as Chain; 
+  const chain = (userChains[from.id] || await getUserChain(from.id)) as Chain; 
 
   try {
     const credits = await getCredits(from.id);
@@ -163,6 +164,7 @@ app.listen(config.PORT, async () => {
     console.error("Failed to set webhook:", e);
   }
 });
+
 
 
 
