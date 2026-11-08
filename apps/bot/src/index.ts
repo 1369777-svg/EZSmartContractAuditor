@@ -1,6 +1,6 @@
 ﻿import "dotenv/config";
 import express from "express";
-import { Bot, webhookCallback } from "grammy";
+import { Bot, webhookCallback, InlineKeyboard } from "grammy";
 import { config } from "./config.js";
 import { 
   getOrCreateUser, 
@@ -8,79 +8,16 @@ import {
   addCredits, 
   decrementCredits, 
   supabase,
-  createAudit
+  createAudit,
+  updateUserLang,
+  getUserLang
 } from "./db.js";
+import { t, Lang } from "./i18n.js";
+import { runAudit, Chain } from "./audit.js";
 
 const bot = new Bot(config.BOT_TOKEN);
 
-// --- ФУНКЦИЯ АУДИТА ---
-async function runAudit(ctx: any, contractAddress: string, chain: string = "ethereum") {
-  const etherscanKey = (config.ETHERSCAN_API_KEY || "").trim();
-  if (!etherscanKey) throw new Error("ETHERSCAN_API_KEY не задан в Render");
-
-  // 1. Скачиваем код через Etherscan API V2 (добавлен chainid=1 для Ethereum)
-  const url = `https://api.etherscan.io/v2/api?chainid=1&module=contract&action=getsourcecode&address=${contractAddress}&apikey=${etherscanKey}`;
-  const scanRes = await fetch(url);
-  const scanData = await scanRes.json();
-
-  if (scanData.status !== "1" && scanData.status !== 1) {
-    throw new Error(`Etherscan V2 ошибка: ${scanData.message} | ${JSON.stringify(scanData.result)}`);
-  }
-
-  const contractData = scanData.result[0];
-  if (!contractData || !contractData.SourceCode || contractData.SourceCode.trim() === "") {
-    throw new Error("Код контракта пуст (возможно, он не верифицирован на Etherscan).");
-  }
-  
-  const sourceCode = contractData.SourceCode;
-  const contractName = contractData.ContractName || "Unknown";
-
-  await ctx.reply(`✅ Код скачан (${contractName}, ${sourceCode.length} символов). Отправляю в DeepSeek...`);
-
-  // 2. Отправляем в DeepSeek
-  const deepseekKey = (config.DEEPSEEK_API_KEY || "").trim();
-  if (!deepseekKey) throw new Error("DEEPSEEK_API_KEY не задан");
-
-  const prompt = `
-Ты — профессиональный аудитор смарт-контрактов. Проанализируй следующий код на Solidity.
-Найди уязвимости (Reentrancy, Overflow, Access Control и т.д.). 
-Верни ответ СТРОГО в формате JSON без markdown-оберток.
-Формат JSON:
-{
-  "score": <число от 0 до 100, где 100 - абсолютно безопасно>,
-  "summary": "<краткое резюме на русском языке, 1-2 предложения>",
-  "risks": ["<риск 1>", "<риск 2>"]
-}
-Код контракта (${contractName}):
-${sourceCode.slice(0, 50000)} 
-`;
-
-  const aiRes = await fetch("https://api.deepseek.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${deepseekKey}`
-    },
-    body: JSON.stringify({
-      model: "deepseek-chat",
-      messages: [{ role: "user", content: prompt }],
-      temperature: 0.2
-    })
-  });
-
-  const aiData = await aiRes.json();
-  if (!aiData.choices || !aiData.choices[0]) {
-    throw new Error(`DeepSeek ошибка: ${JSON.stringify(aiData)}`);
-  }
-
-  const content = aiData.choices[0].message.content;
-  const cleanJson = content.replace(/```json/g, "").replace(/```/g, "").trim();
-  
-  return JSON.parse(cleanJson);
-}
-
-// --- КОМАНДЫ ---
-
+// --- ВЫБОР ЯЗЫКА ---
 bot.command("start", async (ctx) => {
   const from = ctx.from;
   if (!from) return;
@@ -89,33 +26,56 @@ bot.command("start", async (ctx) => {
   } catch (e) {
     console.error("DB error on /start:", e);
   }
-  await ctx.reply(
-    "Привет! Я EZ Smart Contract Auditor.\n\n" +
-      "Команды:\n" +
-      "/audit — проверить контракт (стоит 1 кредит)\n" +
-      "/balance — посмотреть баланс кредитов"
-  );
+
+  const kb = new InlineKeyboard()
+    .text("🇷🇺 Русский", "lang_ru")
+    .text("🇬🇧 English", "lang_en")
+    .row()
+    .text("🇮🇹 Italiano", "lang_it");
+
+  await ctx.reply("Выбери язык / Choose language / Scegli la lingua:", { reply_markup: kb });
 });
 
+bot.callbackQuery(/lang_(ru|en|it)/, async (ctx) => {
+  const lang = ctx.match[1] as Lang;
+  const from = ctx.from;
+  if (from) await updateUserLang(from.id, lang);
+  
+  const kb = new InlineKeyboard()
+    .text(t(lang, "chain_eth"), "chain_ethereum")
+    .text(t(lang, "chain_bsc"), "chain_bsc").row()
+    .text(t(lang, "chain_poly"), "chain_polygon")
+    .text(t(lang, "chain_pulse"), "chain_pulsechain");
+
+  await ctx.editMessageText(t(lang, "start"), { reply_markup: kb });
+  await ctx.answerCallbackQuery(t(lang, "lang_set"));
+});
+
+// --- ВЫБОР СЕТИ ---
+bot.callbackQuery(/chain_(ethereum|bsc|polygon|pulsechain)/, async (ctx) => {
+  const chain = ctx.match[1] as Chain;
+  const from = ctx.from;
+  if (!from) return;
+  const lang = (await getUserLang(from.id)) as Lang;
+
+  await ctx.editMessageText(`${t(lang, "ask_address")}\n\n${chain.toUpperCase()}`);
+  await ctx.answerCallbackQuery();
+});
+
+// --- БАЛАНС ---
 bot.command("balance", async (ctx) => {
   const from = ctx.from;
   if (!from) return;
+  const lang = (await getUserLang(from.id)) as Lang;
   try {
     const credits = await getCredits(from.id);
-    await ctx.reply(`Баланс: ${credits} кредитов.`);
+    await ctx.reply(t(lang, "balance", { credits }));
   } catch (e) {
-    console.error("DB error on /balance:", e);
-    await ctx.reply("Не удалось получить баланс. Попробуй позже.");
+    await ctx.reply("Error / Ошибка");
   }
 });
 
-bot.command("audit", async (ctx) => {
-  await ctx.reply(
-    "Отправь мне адрес смарт-контракта (начиная с 0x), и я запущу аудит.\n\n" +
-    "Стоимость: 1 кредит."
-  );
-});
-
+// --- АУДИТ (ловим текст) ---
 bot.on("message:text", async (ctx) => {
   const text = ctx.message.text.trim();
   const from = ctx.from;
@@ -123,46 +83,47 @@ bot.on("message:text", async (ctx) => {
   if (!text.startsWith("0x") || text.length !== 42) return;
   if (!from) return;
 
+  const lang = (await getUserLang(from.id)) as Lang;
+  
+  // Пока хардкод Ethereum, так как нужно запоминать выбор сети (сделаем позже через сессии)
+  // Для простоты сейчас будем брать Ethereum, а выбор сети добавим в следующем апдейте.
+  const chain: Chain = "ethereum"; 
+
   try {
     const credits = await getCredits(from.id);
     if (credits < 1) {
-      await ctx.reply("❌ У тебя закончились кредиты. Пополни баланс командой /buy.");
+      await ctx.reply(t(lang, "no_credits"));
       return;
     }
 
-    await ctx.reply("⏳ Принял адрес. Скачиваю код...");
+    await ctx.reply(t(lang, "downloading", { chain: chain.toUpperCase() }));
     await decrementCredits(from.id, 1);
 
-    const data = await runAudit(ctx, text, "ethereum");
+    const data = await runAudit(ctx, text, chain, lang, { t });
 
     await createAudit({
       telegram_id: from.id,
       contract_address: text,
-      chain: "ethereum",
+      chain: chain,
       status: "completed",
       report: data,
       cost_usd: 0.005,
     });
 
-    const reportText = `
-✅ **Аудит завершен!**
-Контракт: \`${text}\`
+    const risksText = data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "None / Нет";
 
-**Оценка безопасности:** ${data?.score ?? "N/A"}/100
-
-**Краткое резюме:**
-${data?.summary ?? "Нет данных"}
-
-**Найденные риски:**
-${data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Рисков не обнаружено."}
-    `;
-
-    await ctx.reply(reportText);
+    await ctx.reply(t(lang, "audit_done", {
+      chain: chain.toUpperCase(),
+      address: text,
+      score: data?.score ?? "N/A",
+      summary: data?.summary ?? "No data",
+      risks: risksText
+    }));
 
   } catch (e: any) {
     console.error("Audit error:", e);
     await addCredits(from.id, 1);
-    await ctx.reply(`❌ Ошибка при аудите: ${e.message}. Кредит возвращен.`);
+    await ctx.reply(t(lang, "error", { error: e.message }));
   }
 });
 
@@ -173,14 +134,13 @@ const app = express();
 app.use(express.json());
 
 app.get("/", (_req, res) => res.send("EZ Auditor bot is running"));
-
 app.get("/health", async (_req, res) => {
   try {
     const { error } = await supabase.from("users").select("telegram_id", { count: "exact", head: true }).limit(1);
     if (error) throw error;
     res.json({ ok: true, db: "up" });
   } catch (e: any) {
-    res.status(500).json({ ok: false, db: "down", error: e?.message ?? String(e) });
+    res.status(500).json({ ok: false, db: "down", error: e?.message });
   }
 });
 
@@ -202,4 +162,3 @@ app.listen(config.PORT, async () => {
     console.error("Failed to set webhook:", e);
   }
 });
-

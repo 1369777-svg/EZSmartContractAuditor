@@ -101,3 +101,21 @@ export async function createAudit(params: {
   if (error) throw error;
   return data as { id: string };
 }
+
+export async function updateUserLang(telegramId: number, lang: string): Promise<void> {
+  const { error } = await supabase
+    .from("users")
+    .update({ language: lang })
+    .eq("telegram_id", telegramId);
+  if (error) throw error;
+}
+
+export async function getUserLang(telegramId: number): Promise<string> {
+  const { data, error } = await supabase
+    .from("users")
+    .select("language")
+    .eq("telegram_id", telegramId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.language || "ru";
+}
