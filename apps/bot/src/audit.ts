@@ -18,7 +18,7 @@ export async function runAudit(
   // 1. ПОЛУЧАЕМ КОД КОНТРАКТА
   if (chain === "pulsechain") {
     // PulseChain через Blockscout
-    const url = `https://scan.pulsechain.com/api/v2/smart-contracts/${contractAddress}`;
+    const url = `https://api.scan.pulsechain.com/api/v2/smart-contracts/${contractAddress}`;
     const scanRes = await fetch(url);
     if (!scanRes.ok) throw new Error("Не удалось получить код из PulseChain (Blockscout). Проверь адрес.");
     const data = await scanRes.json();
@@ -86,3 +86,4 @@ ${sourceCode.slice(0, 50000)}
   
   return JSON.parse(cleanJson);
 }
+
