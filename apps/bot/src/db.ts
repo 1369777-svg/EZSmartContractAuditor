@@ -119,3 +119,21 @@ export async function getUserLang(telegramId: number): Promise<string> {
   if (error) throw error;
   return data?.language || "ru";
 }
+
+export async function updateUserChain(telegramId: number, chain: string): Promise<void> {
+  const { error } = await supabase
+    .from("users")
+    .update({ chain })
+    .eq("telegram_id", telegramId);
+  if (error) throw error;
+}
+
+export async function getUserChain(telegramId: number): Promise<string> {
+  const { data, error } = await supabase
+    .from("users")
+    .select("chain")
+    .eq("telegram_id", telegramId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.chain || "ethereum";
+}
