@@ -139,6 +139,46 @@ bot.on("message:text", async (ctx) => {
   }
 });
 
+
+// --- ПОКУПКА КРЕДИТОВ (Telegram Stars) ---
+bot.command("buy", async (ctx) => {
+  try {
+    await ctx.replyWithInvoice(
+      "5 кредитов для аудита",
+      "Пополнение баланса на 5 кредитов для EZ Smart Contract Auditor.",
+      "buy_5_credits",
+      "XTR",
+      [{ label: "5 кредитов", amount: 100 }]
+    );
+  } catch (e: any) {
+    console.error("BUY ERROR:", e);
+    await ctx.reply(`⚠️ Ошибка при создании счета: ${e.message}`);
+  }
+});
+
+bot.on("pre_checkout_query", async (ctx) => {
+  await ctx.answerPreCheckoutQuery(true);
+});
+
+bot.on("message:successful_payment", async (ctx) => {
+  const from = ctx.from;
+  if (!from) return;
+  const payment = ctx.message.successful_payment;
+
+  await addCredits(from.id, 5);
+
+  await supabase.from("payments").insert({
+    telegram_id: from.id,
+    amount: payment.total_amount,
+    currency: payment.currency,
+    status: "completed",
+    telegram_payment_charge_id: payment.telegram_payment_charge_id,
+    provider_payment_charge_id: payment.provider_payment_charge_id,
+    invoice_payload: payment.invoice_payload,
+  });
+
+  await ctx.reply(`✅ Оплата прошла успешно! Начислено 5 кредитов. Твой баланс: ${await getCredits(from.id)}`);
+});
 bot.catch((err) => console.error("Bot error:", err.error));
 
 // --- СЕРВЕР ---
@@ -175,41 +215,5 @@ app.listen(config.PORT, async () => {
   }
 });
 
-// --- ПОКУПКА КРЕДИТОВ (Telegram Stars) ---
-bot.command("buy", async (ctx) => {
-  const from = ctx.from;
-  if (!from) return;
-  const lang = (await getUserLang(from.id)) as Lang;
 
-  await ctx.replyWithInvoice(
-    "5 кредитов для аудита",
-    "Пополнение баланса на 5 кредитов для EZ Smart Contract Auditor.",
-    "buy_5_credits",
-    "XTR",
-    [{ label: "5 кредитов", amount: 100 }]
-  );
-});
 
-bot.on("pre_checkout_query", async (ctx) => {
-  await ctx.answerPreCheckoutQuery(true);
-});
-
-bot.on("message:successful_payment", async (ctx) => {
-  const from = ctx.from;
-  if (!from) return;
-  const payment = ctx.message.successful_payment;
-
-  await addCredits(from.id, 5);
-
-  await supabase.from("payments").insert({
-    telegram_id: from.id,
-    amount: payment.total_amount,
-    currency: payment.currency,
-    status: "completed",
-    telegram_payment_charge_id: payment.telegram_payment_charge_id,
-    provider_payment_charge_id: payment.provider_payment_charge_id,
-    invoice_payload: payment.invoice_payload,
-  });
-
-  await ctx.reply(`✅ Оплата прошла успешно! Начислено 5 кредитов. Твой баланс: ${await getCredits(from.id)}`);
-});
