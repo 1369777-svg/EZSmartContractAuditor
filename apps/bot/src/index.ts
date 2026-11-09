@@ -1,6 +1,7 @@
 ﻿import "dotenv/config";
 import express from "express";
-import { Bot, webhookCallback, InlineKeyboard } from "grammy";
+import { Bot, Context, webhookCallback, InlineKeyboard } from "grammy";
+import { session, SessionFlavor } from "grammy";
 import { config } from "./config.js";
 import { 
   getOrCreateUser, 
@@ -10,14 +11,21 @@ import {
   supabase,
   createAudit,
   updateUserLang,
-  getUserChain,
   getUserLang
 } from "./db.js";
 import { t, Lang } from "./i18n.js";
 import { runAudit, Chain } from "./audit.js";
-import { userChains } from "./userState.js";
 
-const bot = new Bot(config.BOT_TOKEN);
+// Тип для сессии
+interface SessionData {
+  chain: Chain;
+}
+type MyContext = Context & SessionFlavor<SessionData>;
+
+const bot = new Bot<MyContext>(config.BOT_TOKEN);
+
+// Подключаем сессии (хранятся в памяти)
+bot.use(session({ initial: (): SessionData => ({ chain: "ethereum" }) }));
 
 // --- ВЫБОР ЯЗЫКА ---
 bot.command("start", async (ctx) => {
@@ -60,7 +68,10 @@ bot.callbackQuery(/chain_(ethereum|bsc|polygon|pulsechain)/, async (ctx) => {
   if (!from) return;
   const lang = (await getUserLang(from.id)) as Lang;
 
-  await ctx.editMessageText(`${t(lang, "ask_address")}\n\n${chain.toUpperCase()}`);
+  // Сохраняем в сессию!
+  ctx.session.chain = chain;
+
+  await ctx.editMessageText(`${t(lang, "ask_address")}\n\nСеть / Network: ${chain.toUpperCase()}`);
   await ctx.answerCallbackQuery();
 });
 
@@ -87,9 +98,8 @@ bot.on("message:text", async (ctx) => {
 
   const lang = (await getUserLang(from.id)) as Lang;
   
-  // Пока хардкод Ethereum, так как нужно запоминать выбор сети (сделаем позже через сессии)
-  // Для простоты сейчас будем брать Ethereum, а выбор сети добавим в следующем апдейте.
-  const chain = (userChains[from.id] || await getUserChain(from.id)) as Chain; 
+  // Берем сеть из сессии!
+  const chain = ctx.session.chain || "ethereum";
 
   try {
     const credits = await getCredits(from.id);
@@ -164,11 +174,3 @@ app.listen(config.PORT, async () => {
     console.error("Failed to set webhook:", e);
   }
 });
-
-
-
-
-
-
-
-
