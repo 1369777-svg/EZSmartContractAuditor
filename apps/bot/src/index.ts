@@ -142,6 +142,8 @@ bot.on("message:text", async (ctx) => {
 
 // --- ПОКУПКА КРЕДИТОВ (Telegram Stars) ---
 bot.command("buy", async (ctx) => {
+  await ctx.reply("Тестовая команда /buy работает!");
+  return; // временно отключаем счет
   try {
     await ctx.replyWithInvoice(
       "5 кредитов для аудита",
@@ -215,6 +217,8 @@ app.listen(config.PORT, async () => {
     console.error("Failed to set webhook:", e);
   }
 });
+
+
 
 
 
