@@ -23,6 +23,29 @@ bot.use(async (ctx, next) => {
 });
 
 // --- КОМАНДЫ ---
+bot.command("help", async (ctx) => {
+  const helpText = `
+🤖 **EZ Smart Contract Auditor**
+
+Я анализирую смарт-контракты с помощью AI (DeepSeek) и нахожу уязвимости.
+
+**Как пользоваться:**
+1. Нажми /start, чтобы выбрать язык и сеть.
+2. Отправь адрес контракта (начиная с 0x).
+3. Подожди 20–30 секунд, пока я скачаю код и проверю его.
+
+**Стоимость:** 1 кредит за аудит.
+**Пополнить баланс:** /buy (Telegram Stars).
+**Проверить баланс:** /balance.
+
+*Поддерживаемые сети:* Ethereum, BSC, Polygon, PulseChain.
+*Языки:* Русский, English, Italiano.
+
+По вопросам работы: @твой_ник_поддержки
+  `;
+  await ctx.reply(helpText, { parse_mode: "Markdown" });
+});
+
 bot.command("start", async (ctx) => {
   const from = ctx.from;
   if (!from) return;
@@ -170,6 +193,16 @@ bot.on("message:text", async (ctx) => {
   }
 });
 
+
+// Умная подсказка, если пользователь пишет что-то не то
+bot.on("message:text", async (ctx) => {
+  const text = ctx.message.text.trim();
+  // Если это не команда и не адрес контракта (проверка на 0x...)
+  if (!text.startsWith("/") && !text.startsWith("0x")) {
+    await ctx.reply("Похоже, ты отправил не адрес контракта. 🤔\n\nПожалуйста, отправь адрес, начинающийся с `0x` (42 символа), или используй /help для инструкции.");
+  }
+});
+
 bot.catch((err) => console.error("Bot error:", err.error));
 
 // --- СЕРВЕР ---
@@ -183,9 +216,17 @@ app.listen(Number(process.env.PORT) || 10000, () => {
   console.log("Express server listening on port", process.env.PORT || 10000);
 });
 
+await bot.api.setMyCommands([
+  { command: "start", description: "Начать / Start" },
+  { command: "help", description: "Помощь / Help" },
+  { command: "buy", description: "Купить кредиты / Buy credits" },
+  { command: "balance", description: "Баланс / Balance" }
+]);
+console.log("Commands menu set.");
 console.log("Starting bot in Long Polling mode...");
 bot.start({
   onStart: (botInfo) => {
     console.log(`Bot @${botInfo.username} started!`);
   }
 });
+
