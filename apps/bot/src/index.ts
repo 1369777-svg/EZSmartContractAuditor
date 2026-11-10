@@ -1,6 +1,6 @@
 ﻿import "dotenv/config";
 import express from "express";
-import { Bot, InlineKeyboard } from "grammy";
+import { Bot, InlineKeyboard, InputFile } from "grammy";
 import { config } from "./config.js";
 import { 
   getOrCreateUser, 
@@ -14,6 +14,7 @@ import {
 } from "./db.js";
 import { t, Lang } from "./i18n.js";
 import { runAudit, Chain } from "./audit.js";
+import { generateAuditPdf } from "./pdf.js";
 
 const bot = new Bot(config.BOT_TOKEN);
 
@@ -178,7 +179,10 @@ bot.on("message:text", async (ctx) => {
 
     const risksText = data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Рисков не обнаружено.";
 
-    await ctx.reply(t(lang, "audit_done", {
+    const pdfBuffer = await generateAuditPdf(data, text, chain);
+await ctx.replyWithDocument(new InputFile(pdfBuffer, `Audit_${text.slice(0, 8)}.pdf`));
+
+await ctx.reply(t(lang, "audit_done", {
       chain: chain.toUpperCase(),
       address: text,
       score: data?.score ?? "N/A",
@@ -229,4 +233,5 @@ bot.start({
     console.log(`Bot @${botInfo.username} started!`);
   }
 });
+
 
