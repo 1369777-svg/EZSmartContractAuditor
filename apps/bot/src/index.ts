@@ -4,20 +4,19 @@ import { Bot, InlineKeyboard } from "grammy";
 import { config } from "./config.js";
 import { 
   getOrCreateUser, 
-  getCredits,
-  decrementCredits, 
+  getCredits, 
   addCredits, 
+  decrementCredits, 
   supabase,
+  createAudit,
   updateUserLang,
   getUserLang
 } from "./db.js";
 import { t, Lang } from "./i18n.js";
 import { runAudit, Chain } from "./audit.js";
-import { createAudit } from "./db.js";
 
 const bot = new Bot(config.BOT_TOKEN);
 
-// Логирование входящих сообщений
 bot.use(async (ctx, next) => {
   console.log(`[UPDATE] from ${ctx.from?.id}: ${ctx.message?.text || "no text"}`);
   await next();
@@ -57,7 +56,6 @@ bot.callbackQuery(/lang_(ru|en|it)/, async (ctx) => {
   await ctx.answerCallbackQuery(t(lang, "lang_set"));
 });
 
-
 bot.callbackQuery(/chain_(ethereum|bsc|polygon|pulsechain)/, async (ctx) => {
   const chain = ctx.match[1] as string;
   const from = ctx.from;
@@ -68,58 +66,9 @@ bot.callbackQuery(/chain_(ethereum|bsc|polygon|pulsechain)/, async (ctx) => {
   await ctx.answerCallbackQuery();
 });
 
-bot.on("message:text", async (ctx) => {
-  const text = ctx.message.text.trim();
-  const from = ctx.from;
-
-  // Проверяем, что это адрес контракта
-  if (!text.startsWith("0x") || text.length !== 42) return;
-  if (!from) return;
-
-  const lang = (await getUserLang(from.id)) as Lang;
-  const chain: Chain = "ethereum"; // Пока зашит Ethereum для теста
-
-  try {
-    const credits = await getCredits(from.id);
-    if (credits < 1) {
-      await ctx.reply(t(lang, "no_credits"));
-      return;
-    }
-
-    await ctx.reply(`⏳ Принял адрес. Скачиваю код и запускаю AI-аудит (займет 20–30 сек)...`);
-    await decrementCredits(from.id, 1);
-
-    // ВЫЗОВ РЕАЛЬНОГО AI-АУДИТА
-    const data = await runAudit(ctx, text, chain, lang, { t });
-
-    // Сохраняем в базу
-    await createAudit({
-      telegram_id: from.id,
-      contract_address: text,
-      chain: chain,
-      status: "completed",
-      report: data,
-      cost_usd: 0.005,
-    });
-
-    const risksText = data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Рисков не обнаружено.";
-
-    // Отправляем отчет
-    await ctx.reply(t(lang, "audit_done", {
-      chain: chain.toUpperCase(),
-      address: text,
-      score: data?.score ?? "N/A",
-      summary: data?.summary ?? "Нет данных",
-      risks: risksText
-    }));
-
-  } catch (e: any) {
-    console.error("Audit error:", e);
-    await addCredits(from.id, 1); // Возвращаем кредит при ошибке
-    await ctx.reply(`❌ Ошибка при аудите: ${e.message}. Кредит возвращен.`);
-  }
-});
+// --- ПОКУПКА (Telegram Stars) ---
 bot.command("buy", async (ctx) => {
+  console.log("BUY COMMAND TRIGGERED!");
   try {
     await ctx.replyWithInvoice(
       "5 кредитов",
@@ -128,6 +77,7 @@ bot.command("buy", async (ctx) => {
       "XTR",
       [{ label: "5 кредитов", amount: 100 }]
     );
+    console.log("INVOICE SENT SUCCESSFULLY!");
   } catch (e: any) {
     console.error("BUY ERROR:", e.message);
     await ctx.reply(`⚠️ Ошибка: ${e.message}`);
@@ -158,6 +108,7 @@ bot.on("message:successful_payment", async (ctx) => {
   await ctx.reply(`✅ Оплата прошла успешно! Начислено 5 кредитов. Твой баланс: ${await getCredits(from.id)}`);
 });
 
+// --- БАЛАНС ---
 bot.command("balance", async (ctx) => {
   const from = ctx.from;
   if (!from) return;
@@ -170,9 +121,58 @@ bot.command("balance", async (ctx) => {
   }
 });
 
+// --- АУДИТ ---
+bot.on("message:text", async (ctx) => {
+  const text = ctx.message.text.trim();
+  const from = ctx.from;
+
+  if (!text.startsWith("0x") || text.length !== 42) return;
+  if (!from) return;
+
+  const lang = (await getUserLang(from.id)) as Lang;
+  const chain: Chain = "ethereum"; 
+
+  try {
+    const credits = await getCredits(from.id);
+    if (credits < 1) {
+      await ctx.reply(t(lang, "no_credits"));
+      return;
+    }
+
+    await ctx.reply(`⏳ Принял адрес. Скачиваю код и запускаю AI-аудит (займет 20–30 сек)...`);
+    await decrementCredits(from.id, 1);
+
+    const data = await runAudit(ctx, text, chain, lang, { t });
+
+    await createAudit({
+      telegram_id: from.id,
+      contract_address: text,
+      chain: chain,
+      status: "completed",
+      report: data,
+      cost_usd: 0.005,
+    });
+
+    const risksText = data?.risks ? data.risks.map((r: string) => `- ${r}`).join("\n") : "Рисков не обнаружено.";
+
+    await ctx.reply(t(lang, "audit_done", {
+      chain: chain.toUpperCase(),
+      address: text,
+      score: data?.score ?? "N/A",
+      summary: data?.summary ?? "Нет данных",
+      risks: risksText
+    }));
+
+  } catch (e: any) {
+    console.error("Audit error:", e);
+    await addCredits(from.id, 1);
+    await ctx.reply(`❌ Ошибка при аудите: ${e.message}. Кредит возвращен.`);
+  }
+});
+
 bot.catch((err) => console.error("Bot error:", err.error));
 
-// --- СЕРВЕР (чтобы Render видел порт) ---
+// --- СЕРВЕР ---
 const app = express();
 app.use(express.json());
 
@@ -183,14 +183,9 @@ app.listen(Number(process.env.PORT) || 10000, () => {
   console.log("Express server listening on port", process.env.PORT || 10000);
 });
 
-// --- БОТ (Long Polling) ---
 console.log("Starting bot in Long Polling mode...");
 bot.start({
   onStart: (botInfo) => {
     console.log(`Bot @${botInfo.username} started!`);
   }
 });
-
-
-
-
