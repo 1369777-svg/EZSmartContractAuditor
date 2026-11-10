@@ -1,22 +1,20 @@
 ﻿import "dotenv/config";
+import express from "express";
 import { Bot, InlineKeyboard } from "grammy";
 import { config } from "./config.js";
 import { 
   getOrCreateUser, 
   getCredits, 
   addCredits, 
-  decrementCredits, 
   supabase,
-  createAudit,
   updateUserLang,
   getUserLang
 } from "./db.js";
 import { t, Lang } from "./i18n.js";
-import { runAudit, Chain } from "./audit.js";
 
 const bot = new Bot(config.BOT_TOKEN);
 
-// Логируем все входящие сообщения
+// Логирование входящих сообщений
 bot.use(async (ctx, next) => {
   console.log(`[UPDATE] from ${ctx.from?.id}: ${ctx.message?.text || "no text"}`);
   await next();
@@ -26,7 +24,11 @@ bot.use(async (ctx, next) => {
 bot.command("start", async (ctx) => {
   const from = ctx.from;
   if (!from) return;
-  await getOrCreateUser(from.id, from.username).catch(console.error);
+  try {
+    await getOrCreateUser(from.id, from.username);
+  } catch (e) {
+    console.error("DB error on /start:", e);
+  }
 
   const kb = new InlineKeyboard()
     .text("🇷🇺 Русский", "lang_ru")
@@ -39,7 +41,8 @@ bot.command("start", async (ctx) => {
 
 bot.callbackQuery(/lang_(ru|en|it)/, async (ctx) => {
   const lang = ctx.match[1] as Lang;
-  await updateUserLang(ctx.from.id, lang).catch(console.error);
+  const from = ctx.from;
+  if (from) await updateUserLang(from.id, lang).catch(console.error);
   
   const kb = new InlineKeyboard()
     .text(t(lang, "chain_eth"), "chain_ethereum")
@@ -66,18 +69,59 @@ bot.command("buy", async (ctx) => {
   }
 });
 
-bot.command("balance", async (ctx) => {
-  if (!ctx.from) return;
-  const lang = (await getUserLang(ctx.from.id)) as Lang;
-  const credits = await getCredits(ctx.from.id);
-  await ctx.reply(t(lang, "balance", { credits }));
+bot.on("pre_checkout_query", async (ctx) => {
+  await ctx.answerPreCheckoutQuery(true);
 });
 
-// --- ЗАПУСК БЕЗ EXPRESS (Long Polling) ---
+bot.on("message:successful_payment", async (ctx) => {
+  const from = ctx.from;
+  if (!from) return;
+  const payment = ctx.message.successful_payment;
+
+  await addCredits(from.id, 5);
+
+  await supabase.from("payments").insert({
+    telegram_id: from.id,
+    amount: payment.total_amount,
+    currency: payment.currency,
+    status: "completed",
+    telegram_payment_charge_id: payment.telegram_payment_charge_id,
+    provider_payment_charge_id: payment.provider_payment_charge_id,
+    invoice_payload: payment.invoice_payload,
+  });
+
+  await ctx.reply(`✅ Оплата прошла успешно! Начислено 5 кредитов. Твой баланс: ${await getCredits(from.id)}`);
+});
+
+bot.command("balance", async (ctx) => {
+  const from = ctx.from;
+  if (!from) return;
+  const lang = (await getUserLang(from.id)) as Lang;
+  try {
+    const credits = await getCredits(from.id);
+    await ctx.reply(t(lang, "balance", { credits }));
+  } catch (e) {
+    await ctx.reply("Error / Ошибка");
+  }
+});
+
+bot.catch((err) => console.error("Bot error:", err.error));
+
+// --- СЕРВЕР (чтобы Render видел порт) ---
+const app = express();
+app.use(express.json());
+
+app.get("/", (req, res) => res.send("Bot is running"));
+app.get("/health", (req, res) => res.json({ ok: true, db: "up" }));
+
+app.listen(Number(process.env.PORT) || 10000, () => {
+  console.log("Express server listening on port", process.env.PORT || 10000);
+});
+
+// --- БОТ (Long Polling) ---
 console.log("Starting bot in Long Polling mode...");
 bot.start({
   onStart: (botInfo) => {
     console.log(`Bot @${botInfo.username} started!`);
   }
 });
-
