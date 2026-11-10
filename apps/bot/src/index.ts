@@ -4,7 +4,8 @@ import { Bot, InlineKeyboard } from "grammy";
 import { config } from "./config.js";
 import { 
   getOrCreateUser, 
-  getCredits, 
+  getCredits,
+  decrementCredits, 
   addCredits, 
   supabase,
   updateUserLang,
@@ -50,10 +51,48 @@ bot.callbackQuery(/lang_(ru|en|it)/, async (ctx) => {
     .text(t(lang, "chain_poly"), "chain_polygon")
     .text(t(lang, "chain_pulse"), "chain_pulsechain");
 
-  await ctx.editMessageText(t(lang, "start"), { reply_markup: kb });
+  await ctx.reply(t(lang, "start"), { reply_markup: kb });
   await ctx.answerCallbackQuery(t(lang, "lang_set"));
 });
 
+
+bot.callbackQuery(/chain_(ethereum|bsc|polygon|pulsechain)/, async (ctx) => {
+  const chain = ctx.match[1] as string;
+  const from = ctx.from;
+  if (!from) return;
+  const lang = (await getUserLang(from.id)) as Lang;
+
+  await ctx.reply(`Сеть выбрана: ${chain.toUpperCase()}\n\nОтправь мне адрес смарт-контракта (начиная с 0x), и я запущу аудит.\n\nСтоимость: 1 кредит.`);
+  await ctx.answerCallbackQuery();
+});
+
+bot.on("message:text", async (ctx) => {
+  const text = ctx.message.text.trim();
+  const from = ctx.from;
+
+  if (!text.startsWith("0x") || text.length !== 42) return;
+  if (!from) return;
+
+  const lang = (await getUserLang(from.id)) as Lang;
+
+  try {
+    const credits = await getCredits(from.id);
+    if (credits < 1) {
+      await ctx.reply(t(lang, "no_credits"));
+      return;
+    }
+
+    await ctx.reply(`⏳ Принял адрес. Запускаю аудит...`);
+    await decrementCredits(from.id, 1);
+    
+    // Заглушка вместо реального аудита (чтобы проверить работу)
+    await ctx.reply("✅ Аудит запущен (тестовый режим).");
+  } catch (e: any) {
+    console.error("Audit error:", e);
+    await addCredits(from.id, 1);
+    await ctx.reply(`❌ Ошибка: ${e.message}`);
+  }
+});
 bot.command("buy", async (ctx) => {
   try {
     await ctx.replyWithInvoice(
@@ -125,3 +164,6 @@ bot.start({
     console.log(`Bot @${botInfo.username} started!`);
   }
 });
+
+
+
