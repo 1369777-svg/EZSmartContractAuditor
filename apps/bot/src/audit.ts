@@ -83,7 +83,28 @@ ${sourceCode.slice(0, 50000)}
 
   const content = aiData.choices[0].message.content;
   const cleanJson = content.replace(/```json/g, "").replace(/```/g, "").trim();
-  
-  return JSON.parse(cleanJson);
+  try {
+    const parsed = JSON.parse(cleanJson);
+    // Приводим риски к строкам, если пришли объекты
+    if (parsed.risks && Array.isArray(parsed.risks)) {
+      parsed.risks = parsed.risks.map((r: any) => {
+        if (typeof r === "string") return r;
+        if (typeof r === "object") return r.description || r.risk || JSON.stringify(r);
+        return String(r);
+      });
+    }
+    // Убеждаемся, что summary - строка
+    if (typeof parsed.summary !== "string") {
+      parsed.summary = JSON.stringify(parsed.summary);
+    }
+    // Убеждаемся, что score - число
+    parsed.score = Number(parsed.score) || 0;
+    
+    return parsed;
+  } catch (err) {
+    console.error("JSON Parse error:", cleanJson);
+    throw new Error("AI вернул некорректный формат данных.");
+  }
 }
+
 
