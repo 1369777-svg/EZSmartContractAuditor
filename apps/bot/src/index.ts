@@ -72,8 +72,7 @@ bot.callbackQuery(/lang_(ru|en|it)/, async (ctx) => {
   
   const kb = new InlineKeyboard()
     .text(t(lang, "chain_eth"), "chain_ethereum")
-    .text(t(lang, "chain_bsc"), "chain_bsc").row()
-    .text(t(lang, "chain_poly"), "chain_polygon")
+    .row()
     .text(t(lang, "chain_pulse"), "chain_pulsechain");
 
   await ctx.reply(t(lang, "start"), { reply_markup: kb });
@@ -233,5 +232,6 @@ bot.start({
     console.log(`Bot @${botInfo.username} started!`);
   }
 });
+
 
 
