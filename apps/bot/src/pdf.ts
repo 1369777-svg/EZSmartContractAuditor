@@ -30,28 +30,21 @@ export async function generateAuditPdf(data: any, contractAddress: string, chain
   // 2. Темный фон
   doc.rect(0, 0, doc.page.width, doc.page.height).fill("#121212");
 
-  // 3. Полупрозрачный логотип на весь лист (водяной знак)
+  // 3. Полупрозрачный логотип (водяной знак)
   const logoPath = path.join(__dirname, "..", "assets", "logo.png");
   if (fs.existsSync(logoPath)) {
     try {
-      // Делаем картинку большой и полупрозрачной (opacity: 0.15)
+      // Просто уменьшаем картинку, без сложных масок
       const resizedBuffer = await sharp(logoPath)
-        .resize({ width: 500 }) // Размер водяного знака
-        .ensureAlpha()
-        .composite([{
-            input: Buffer.from([255, 255, 255, 50]), // Маска прозрачности
-            raw: { width: 1, height: 1, channels: 4 },
-            tile: true,
-            blend: 'dest-in'
-        }])
+        .resize({ width: 400 })
         .png()
         .toBuffer();
       
-      // Центрируем по середине листа
-      const x = (doc.page.width - 500) / 2;
-      const y = (doc.page.height - 500) / 2;
+      const x = (doc.page.width - 400) / 2;
+      const y = (doc.page.height - 400) / 2;
       
-      doc.image(resizedBuffer, x, y, { fit: [500, 500] });
+      // opacity: 0.15 делает картинку почти прозрачной
+      doc.image(resizedBuffer, x, y, { fit: [400, 400], opacity: 0.15 });
     } catch (e) {
       console.error("Logo watermark error:", e);
     }
@@ -59,11 +52,10 @@ export async function generateAuditPdf(data: any, contractAddress: string, chain
 
   // 4. Текстовые настройки (Белый цвет)
   const textColor = "#FFFFFF";
-  const accentColor = "#00F0FF"; // Неоновый бирюзовый
+  const accentColor = "#00F0FF";
   const grayText = "#B0B0B0";
 
   // --- КОНТЕНТ ---
-  
   doc.fontSize(22).fillColor(textColor).text("EZ Smart Contract Auditor", { align: "center" });
   doc.moveDown();
   doc.fontSize(14).fillColor(grayText).text("AI-Powered Security Report", { align: "center" });
