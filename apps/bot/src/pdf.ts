@@ -27,69 +27,78 @@ export async function generateAuditPdf(data: any, contractAddress: string, chain
   doc.registerFont("Roboto", fontBuffer);
   doc.font("Roboto");
 
-  // 2. Логотип (Сжимаем через Sharp)
+  // 2. Темный фон
+  doc.rect(0, 0, doc.page.width, doc.page.height).fill("#121212");
+
+  // 3. Полупрозрачный логотип на весь лист (водяной знак)
   const logoPath = path.join(__dirname, "..", "assets", "logo.png");
   if (fs.existsSync(logoPath)) {
     try {
+      // Делаем картинку большой и полупрозрачной (opacity: 0.15)
       const resizedBuffer = await sharp(logoPath)
-        .resize({ width: 100 })
-        .png({ quality: 80 })
+        .resize({ width: 500 }) // Размер водяного знака
+        .ensureAlpha()
+        .composite([{
+            input: Buffer.from([255, 255, 255, 50]), // Маска прозрачности
+            raw: { width: 1, height: 1, channels: 4 },
+            tile: true,
+            blend: 'dest-in'
+        }])
+        .png()
         .toBuffer();
       
-      doc.image(resizedBuffer, (doc.page.width - 100) / 2, 40, {
-        fit: [100, 100],
-        align: "center",
-        valign: "center"
-      });
-      doc.moveDown(4);
+      // Центрируем по середине листа
+      const x = (doc.page.width - 500) / 2;
+      const y = (doc.page.height - 500) / 2;
+      
+      doc.image(resizedBuffer, x, y, { fit: [500, 500] });
     } catch (e) {
-      console.error("Logo error:", e);
-      doc.moveDown(1);
+      console.error("Logo watermark error:", e);
     }
-  } else {
-    doc.moveDown(1);
   }
 
-  // --- ЦВЕТА ---
-  const neonCyan = "#00F0FF";
-  const darkBg = "#1A1A2E";
-  const grayText = "#666666";
+  // 4. Текстовые настройки (Белый цвет)
+  const textColor = "#FFFFFF";
+  const accentColor = "#00F0FF"; // Неоновый бирюзовый
+  const grayText = "#B0B0B0";
 
-  doc.fontSize(22).fillColor(darkBg).text("EZ Smart Contract Auditor", { align: "center" });
+  // --- КОНТЕНТ ---
+  
+  doc.fontSize(22).fillColor(textColor).text("EZ Smart Contract Auditor", { align: "center" });
   doc.moveDown();
   doc.fontSize(14).fillColor(grayText).text("AI-Powered Security Report", { align: "center" });
   doc.moveDown(2);
 
-  doc.fontSize(12).fillColor(darkBg).text("Contract Details", { underline: true });
+  doc.fontSize(12).fillColor(accentColor).text("Contract Details", { underline: true });
   doc.moveDown(0.5);
-  doc.fontSize(10).fillColor(darkBg).text(`Address: ${contractAddress}`);
+  doc.fontSize(10).fillColor(textColor).text(`Address: ${contractAddress}`);
   doc.text(`Network: ${chain.toUpperCase()}`);
   doc.text(`Date: ${new Date().toUTCString()}`);
   doc.moveDown(1.5);
 
-  doc.fontSize(12).fillColor(darkBg).text("Security Score", { underline: true });
+  doc.fontSize(12).fillColor(accentColor).text("Security Score", { underline: true });
   doc.moveDown(0.5);
   const score = Number(data.score) || 0;
-  doc.fontSize(36).fillColor(score >= 80 ? neonCyan : "#e74c3c").text(`${score}/100`);
+  doc.fontSize(36).fillColor(score >= 80 ? accentColor : "#e74c3c").text(`${score}/100`);
   doc.moveDown(1);
 
-  doc.fontSize(12).fillColor(darkBg).text("Summary", { underline: true });
+  doc.fontSize(12).fillColor(accentColor).text("Summary", { underline: true });
   doc.moveDown(0.5);
   const summary = typeof data.summary === "string" ? data.summary : "No summary available.";
-  doc.fontSize(10).fillColor(darkBg).text(summary, { align: "justify" });
+  doc.fontSize(10).fillColor(textColor).text(summary, { align: "justify" });
   doc.moveDown(1.5);
 
-  doc.fontSize(12).fillColor(darkBg).text("Risks Found", { underline: true });
+  doc.fontSize(12).fillColor(accentColor).text("Risks Found", { underline: true });
   doc.moveDown(0.5);
   
   if (Array.isArray(data.risks) && data.risks.length > 0) {
     data.risks.forEach((risk: any, index: number) => {
       const riskText = typeof risk === "string" ? risk : JSON.stringify(risk);
-      doc.fontSize(10).fillColor(darkBg).text(`${index + 1}. ${riskText}`, { align: "justify" });
+      doc.fontSize(10).fillColor(textColor).text(`${index + 1}. ${riskText}`, { align: "justify" });
       doc.moveDown(0.3);
     });
   } else {
-    doc.fontSize(10).fillColor(darkBg).text("No critical risks detected.");
+    doc.fontSize(10).fillColor(textColor).text("No critical risks detected.");
   }
 
   doc.moveDown(3);
