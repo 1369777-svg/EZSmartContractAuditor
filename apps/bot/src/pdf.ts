@@ -1,69 +1,100 @@
 ﻿import PDFDocument from "pdfkit";
 import { Writable } from "stream";
+import path from "path";
+import { fileURLToPath } from "url";
+import fs from "fs";
+import sharp from "sharp";
 import { robotoBase64 } from "./fontBase64.js";
 
-export function generateAuditPdf(data: any, contractAddress: string, chain: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 50, size: "A4" });
-    const chunks: Buffer[] = [];
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-    // Берем шрифт из Base64 (гарантированно работает везде)
-    const fontBuffer = Buffer.from(robotoBase64, "base64");
-    doc.registerFont("Roboto", fontBuffer);
-    doc.font("Roboto");
-
-    const stream = new Writable({
-      write(chunk, encoding, callback) {
-        chunks.push(chunk);
-        callback();
-      },
-    });
-
-    stream.on("finish", () => resolve(Buffer.concat(chunks)));
-    doc.pipe(stream);
-
-    // --- ШАПКА ---
-    doc.fontSize(22).fillColor("#2c3e50").text("EZ Smart Contract Auditor", { align: "center" });
-    doc.moveDown();
-    doc.fontSize(14).fillColor("#7f8c8d").text("AI-Powered Security Report", { align: "center" });
-    doc.moveDown(2);
-
-    // --- ИНФО ---
-    doc.fontSize(12).fillColor("#000000").text("Contract Details", { underline: true });
-    doc.moveDown(0.5);
-    doc.fontSize(10).text(`Address: ${contractAddress}`);
-    doc.text(`Network: ${chain.toUpperCase()}`);
-    doc.text(`Date: ${new Date().toUTCString()}`);
-    doc.moveDown(1.5);
-
-    // --- ОЦЕНКА ---
-    doc.fontSize(12).text("Security Score", { underline: true });
-    doc.moveDown(0.5);
-    const score = Number(data.score) || 0;
-    doc.fontSize(36).fillColor(score >= 80 ? "#27ae60" : "#e74c3c").text(`${score}/100`);
-    doc.moveDown(1);
-
-    // --- РЕЗЮМЕ ---
-    doc.fontSize(12).fillColor("#000000").text("Summary", { underline: true });
-    doc.moveDown(0.5);
-    const summary = typeof data.summary === "string" ? data.summary : "No summary available.";
-    doc.fontSize(10).text(summary, { align: "justify" });
-    doc.moveDown(1.5);
-
-    // --- РИСКИ ---
-    doc.fontSize(12).text("Risks Found", { underline: true });
-    doc.moveDown(0.5);
-    
-    if (Array.isArray(data.risks) && data.risks.length > 0) {
-      data.risks.forEach((risk: any, index: number) => {
-        const riskText = typeof risk === "string" ? risk : JSON.stringify(risk);
-        doc.fontSize(10).text(`${index + 1}. ${riskText}`, { align: "justify" });
-        doc.moveDown(0.3);
-      });
-    } else {
-      doc.fontSize(10).text("No critical risks detected.");
-    }
-
-    doc.end();
+export async function generateAuditPdf(data: any, contractAddress: string, chain: string): Promise<Buffer> {
+  const doc = new PDFDocument({ margin: 50, size: "A4" });
+  const chunks: Buffer[] = [];
+  const stream = new Writable({
+    write(chunk, encoding, callback) { chunks.push(chunk); callback(); },
   });
+
+  const promise = new Promise<Buffer>((resolve) => {
+    stream.on("finish", () => resolve(Buffer.concat(chunks)));
+  });
+
+  doc.pipe(stream);
+
+  // 1. Шрифт
+  const fontBuffer = Buffer.from(robotoBase64, "base64");
+  doc.registerFont("Roboto", fontBuffer);
+  doc.font("Roboto");
+
+  // 2. Логотип (Сжимаем через Sharp)
+  const logoPath = path.join(__dirname, "..", "assets", "logo.png");
+  if (fs.existsSync(logoPath)) {
+    try {
+      const resizedBuffer = await sharp(logoPath)
+        .resize({ width: 100 })
+        .png({ quality: 80 })
+        .toBuffer();
+      
+      doc.image(resizedBuffer, (doc.page.width - 100) / 2, 40, {
+        fit: [100, 100],
+        align: "center",
+        valign: "center"
+      });
+      doc.moveDown(4);
+    } catch (e) {
+      console.error("Logo error:", e);
+      doc.moveDown(1);
+    }
+  } else {
+    doc.moveDown(1);
+  }
+
+  // --- ЦВЕТА ---
+  const neonCyan = "#00F0FF";
+  const darkBg = "#1A1A2E";
+  const grayText = "#666666";
+
+  doc.fontSize(22).fillColor(darkBg).text("EZ Smart Contract Auditor", { align: "center" });
+  doc.moveDown();
+  doc.fontSize(14).fillColor(grayText).text("AI-Powered Security Report", { align: "center" });
+  doc.moveDown(2);
+
+  doc.fontSize(12).fillColor(darkBg).text("Contract Details", { underline: true });
+  doc.moveDown(0.5);
+  doc.fontSize(10).fillColor(darkBg).text(`Address: ${contractAddress}`);
+  doc.text(`Network: ${chain.toUpperCase()}`);
+  doc.text(`Date: ${new Date().toUTCString()}`);
+  doc.moveDown(1.5);
+
+  doc.fontSize(12).fillColor(darkBg).text("Security Score", { underline: true });
+  doc.moveDown(0.5);
+  const score = Number(data.score) || 0;
+  doc.fontSize(36).fillColor(score >= 80 ? neonCyan : "#e74c3c").text(`${score}/100`);
+  doc.moveDown(1);
+
+  doc.fontSize(12).fillColor(darkBg).text("Summary", { underline: true });
+  doc.moveDown(0.5);
+  const summary = typeof data.summary === "string" ? data.summary : "No summary available.";
+  doc.fontSize(10).fillColor(darkBg).text(summary, { align: "justify" });
+  doc.moveDown(1.5);
+
+  doc.fontSize(12).fillColor(darkBg).text("Risks Found", { underline: true });
+  doc.moveDown(0.5);
+  
+  if (Array.isArray(data.risks) && data.risks.length > 0) {
+    data.risks.forEach((risk: any, index: number) => {
+      const riskText = typeof risk === "string" ? risk : JSON.stringify(risk);
+      doc.fontSize(10).fillColor(darkBg).text(`${index + 1}. ${riskText}`, { align: "justify" });
+      doc.moveDown(0.3);
+    });
+  } else {
+    doc.fontSize(10).fillColor(darkBg).text("No critical risks detected.");
+  }
+
+  doc.moveDown(3);
+  doc.fontSize(8).fillColor(grayText).text("Generated by EZ Smart Contract Auditor. This report is AI-generated and should not be considered financial advice.", { align: "center" });
+
+  doc.end();
+  return promise;
 }
