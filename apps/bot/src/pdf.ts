@@ -1,5 +1,4 @@
-﻿import { logoBase64 } from './logoBase64';
-import PDFDocument from "pdfkit";
+﻿import PDFDocument from "pdfkit";
 import { Writable } from "stream";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -32,7 +31,8 @@ export async function generateAuditPdf(data: any, contractAddress: string, chain
 
     // 3. Логотип в шапке (по центру)
   try {
-    doc.image(logoBase64, (doc.page.width - 80) / 2, 40, { fit: [80, 80] });
+    const logoPath = path.join(__dirname, "..", "assets", "logo.png");
+    doc.image(logoPath, (doc.page.width - 80) / 2, 40, { fit: [80, 80] });
     doc.moveDown(4); // Отступ после логотипа
   } catch (e) {
     console.error("Logo error:", e);
@@ -88,6 +88,7 @@ export async function generateAuditPdf(data: any, contractAddress: string, chain
   doc.end();
   return promise;
 }
+
 
 
 
