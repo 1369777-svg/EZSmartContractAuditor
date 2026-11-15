@@ -3,7 +3,6 @@ import { Writable } from "stream";
 import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs";
-import sharp from "sharp";
 import { robotoBase64 } from "./fontBase64.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,29 +29,23 @@ export async function generateAuditPdf(data: any, contractAddress: string, chain
   // 2. Темный фон
   doc.rect(0, 0, doc.page.width, doc.page.height).fill("#121212");
 
-  // 3. Полупрозрачный логотип (водяной знак)
+  // 3. Логотип в шапке (по центру)
   const logoPath = path.join(__dirname, "..", "assets", "logo.png");
   if (fs.existsSync(logoPath)) {
     try {
-      // Просто уменьшаем картинку, без сложных масок
-      const resizedBuffer = await sharp(logoPath)
-        .resize({ width: 400 })
-        .png()
-        .toBuffer();
-      
-      const x = (doc.page.width - 400) / 2;
-      const y = (doc.page.height - 400) / 2;
-      
-      // opacity: 0.15 делает картинку почти прозрачной
-      doc.image(resizedBuffer, x, y, { fit: [400, 400], opacity: 0.15 });
+      doc.image(logoPath, (doc.page.width - 80) / 2, 40, { fit: [80, 80] });
+      doc.moveDown(4); // Отступ после логотипа
     } catch (e) {
-      console.error("Logo watermark error:", e);
+      console.error("Logo error:", e);
+      doc.moveDown(1);
     }
+  } else {
+    doc.moveDown(1);
   }
 
-  // 4. Текстовые настройки (Белый цвет)
+  // 4. Текстовые настройки
   const textColor = "#FFFFFF";
-  const accentColor = "#00F0FF";
+  const accentColor = "#00F0FF"; // Неоновый бирюзовый
   const grayText = "#B0B0B0";
 
   // --- КОНТЕНТ ---
